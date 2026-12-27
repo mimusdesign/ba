@@ -2952,6 +2952,19 @@ def get_or_create_term(taxonomy_url: str, name: str) -> int | None:
         log.error(f"Term create error '{name}': {e}")
         return None
 
+def lookup_vacancies(params, **options):
+    """Retry transient read failures only. Never publish after an uncertain lookup."""
+    for attempt in range(3):
+        try:
+            response = requests.get(WP_JOBS_URL, params=params, **options)
+            if response.status_code not in (502, 503, 504) or attempt == 2:
+                return response
+        except (requests.Timeout, requests.ConnectionError):
+            if attempt == 2:
+                raise
+        time.sleep(2 ** (attempt + 1))
+
+
 def post_job_to_wordpress(job: dict) -> tuple:
     if not WP_BASE or not WP_USER or not WP_PASSWORD:
         log.warning("WP_USERNAME / WP_APP_PASSWORD not set — skipping WordPress post")
@@ -3002,7 +3015,7 @@ def post_job_to_wordpress(job: dict) -> tuple:
     try:
         request_args = dict(headers=h, timeout=20, allow_redirects=False)
         for params in ({"slug": slug}, {"search": original_title, "per_page": 30}):
-            response = requests.get(WP_JOBS_URL, params=params, **request_args)
+            response = lookup_vacancies(params, **request_args)
             if response.status_code != 200:
                 raise ValueError(f"WordPress lookup returned HTTP {response.status_code}")
             for post in response.json():
